@@ -1,7 +1,6 @@
 import { Media, Tenant } from "@/payload-types";
 import { baseProcedure, createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import { TRPCError } from "@trpc/server";
-import { docHasTimestamps } from "payload";
 import Stripe from "stripe";
 
 import z from "zod";
@@ -66,14 +65,15 @@ export const checkoutRouter = createTRPCRouter({
     purchase: protectedProcedure
         .input(
             z.object({
-                productIds: z.array(z.string()).min(1),
+                productIds: z.array(z.string()).min(1).max(100),
                 tenantSlug: z.string().min(1),
             })
         )
         .mutation(async ({ ctx, input }) => {
             const products = await ctx.db.find({
                 collection: "products",
-                depth: 2,
+                depth: 0,
+                limit: input.productIds.length,
                 where: {
                     and: [
                         {
@@ -95,7 +95,7 @@ export const checkoutRouter = createTRPCRouter({
                 }
             })
 
-            if (products.totalDocs !== input.productIds.length) {
+            if (products.docs.length !== input.productIds.length) {
                 throw new TRPCError({ code: "NOT_FOUND", message: "Products not found" });
             }
 
@@ -125,11 +125,14 @@ export const checkoutRouter = createTRPCRouter({
                 })
             }
 
+            if (products.docs.some(({ price }) => !Number.isFinite(price) || price < 0.01)) {
+                throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid product price" });
+            }
             const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] =
                 products.docs.map((product) => ({
                     quantity: 1,
                     price_data: {
-                        unit_amount: product.price * 100, // Stripe handles prices in cents
+                        unit_amount: Math.round(product.price * 100),
                         currency: "inr",
                         product_data: {
                             name: product.name,
@@ -144,7 +147,7 @@ export const checkoutRouter = createTRPCRouter({
                 }));
 
             const totalAmount = products.docs.reduce(
-                (acc, item) => acc + item.price * 100,
+                (acc, item) => acc + Math.round(item.price * 100),
                 0
             );
             const platformFeeAmount = Math.round(
@@ -155,7 +158,7 @@ export const checkoutRouter = createTRPCRouter({
 
             const checkout = await stripe.checkout.sessions.create({
                 customer_email: ctx.session.user.email,
-                success_url: `${domain}/checkout?success=true`,
+                success_url: `${domain}/checkout?success=true&session_id={CHECKOUT_SESSION_ID}&items=${lineItems.length}`,
                 cancel_url: `${domain}/checkout?cancel=true`,
                 mode: "payment",
                 line_items: lineItems,
@@ -179,10 +182,22 @@ export const checkoutRouter = createTRPCRouter({
 
         })
     ,
+    fulfillment: protectedProcedure
+        .input(z.object({ sessionId: z.string().min(1).max(255) }))
+        .query(async ({ ctx, input }) => {
+            const { totalDocs } = await ctx.db.count({
+                collection: "orders",
+                where: {
+                    stripeCheckoutSessionId: { equals: input.sessionId },
+                    user: { equals: ctx.session.user.id },
+                },
+            });
+            return totalDocs;
+        }),
     getProducts: baseProcedure
         .input(
             z.object({
-                ids: z.array(z.string())
+                ids: z.array(z.string()).max(100)
             }),
         )
         .query(async ({ ctx, input }) => {
@@ -190,7 +205,9 @@ export const checkoutRouter = createTRPCRouter({
 
             const data = await ctx.db.find({
                 collection: "products",
-                depth: 2,
+                depth: 1,
+                limit: input.ids.length || 1,
+                select: { name: true, price: true, image: true, tenant: true },
                 where: {
                     and: [
                         {
@@ -206,7 +223,7 @@ export const checkoutRouter = createTRPCRouter({
                     ],
                 },
             });
-            if (data.totalDocs !== input.ids.length) {
+            if (data.docs.length !== input.ids.length) {
                 throw new TRPCError({
                     code: "NOT_FOUND",
                     message: "Products not found",
@@ -221,11 +238,14 @@ export const checkoutRouter = createTRPCRouter({
             return {
                 ...data,
                 totalPrice: totalPrice,
-                docs: data.docs.map((doc) => ({
-                    ...doc,
-                    image: doc.image as Media | null,
-                    tenant: doc.tenant as Tenant & { image: Media | null },
-                }))
+                docs: data.docs.map(({ id, name, price, image, tenant }) => {
+                    const seller = tenant as Tenant;
+                    return {
+                        id, name, price,
+                        image: { url: (image as Media | null)?.url },
+                        tenant: { slug: seller.slug, name: seller.name },
+                    };
+                })
             }
         }),
 });

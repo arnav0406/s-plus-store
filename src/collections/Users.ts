@@ -21,13 +21,14 @@ const defaultTenantArrayField = tenantsArrayField({
 export const Users: CollectionConfig = {
   slug: 'users',
   access: {
-    read: () => true,
+    read: ({ req }) => isSuperAdmin(req.user) ||
+      (req.user ? { id: { equals: req.user.id } } : false),
     create: ({ req }) => isSuperAdmin(req.user),
     delete: ({ req }) => isSuperAdmin(req.user),
     update: ({ req, id }) => {
       if (isSuperAdmin(req.user)) return true;
 
-      return req.user?.id === id;
+      return Boolean(req.user && req.user.id === id);
     }
   },
   admin: {
@@ -37,7 +38,7 @@ export const Users: CollectionConfig = {
   auth: {
     cookies: {
       ...(process.env.NODE_ENV !== "development" && {
-        sameSite: "None",
+        sameSite: "Lax",
         domain: process.env.NEXT_PUBLIC_ROOT_DOMAIN,
         secure: true,
       }),

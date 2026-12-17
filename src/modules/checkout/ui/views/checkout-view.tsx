@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { useTRPC } from "@/trpc/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { useCart } from "../../hooks/use-cart";
 import { generateTenantURL } from "@/lib/utils";
@@ -26,12 +26,22 @@ export const CheckoutView = ({ tenantSlug }: CheckoutViewProps) => {
     const router = useRouter();
 
     const trpc = useTRPC();
-    const queryClient = useQueryClient();
+    const sessionId = states.session_id;
+    const confirming = states.success && !!sessionId;
+    const expected = Math.max(1, Math.min(100, states.items));
+    const fulfillment = useQuery({
+        ...trpc.checkout.fulfillment.queryOptions({ sessionId }),
+        enabled: confirming,
+        retry: 1,
+        refetchInterval: ({ state }) =>
+            state.dataUpdateCount < 15 && (state.data ?? 0) < expected ? 2000 : false,
+    });
+    const fulfilled = confirming && (fulfillment.data ?? 0) >= expected;
 
     const { data, error, isLoading } = useQuery(
         trpc.checkout.getProducts.queryOptions({
             ids: productIds,
-        })
+        }, { enabled: !confirming })
     );
 
     const purchase = useMutation(trpc.checkout.purchase.mutationOptions({
@@ -39,7 +49,7 @@ export const CheckoutView = ({ tenantSlug }: CheckoutViewProps) => {
             setStates({ success: false, cancel: false });
         },
         onSuccess: (data) => {
-            window.location.href = data.url;
+            window.location.assign(data.url);
         },
         onError: (error) => {
             if (error.data?.code === "UNAUTHORIZED") {
@@ -51,16 +61,12 @@ export const CheckoutView = ({ tenantSlug }: CheckoutViewProps) => {
         },
     }));
     useEffect(() => {
-        if (states.success) {
-            setStates({ success: false, cancel: false })
-            clearCart();
-            queryClient.invalidateQueries(trpc.library.getMany.infiniteQueryFilter());
-            router.push("/library");
-        }
-    }, [states.success, clearCart, router, setStates, queryClient, trpc.library.getMany,]);
-
-
-
+        if (!fulfilled) return;
+        clearCart();
+        // Replace the Stripe return URL in one navigation. Updating the query
+        // string separately can race the redirect and leave an empty checkout.
+        window.location.replace("/library");
+    }, [fulfilled, clearCart]);
 
     useEffect(() => {
         if (error?.data?.code === "NOT_FOUND") {
@@ -68,6 +74,18 @@ export const CheckoutView = ({ tenantSlug }: CheckoutViewProps) => {
             toast.warning("Invalid products found, cart cleared");
         }
     }, [error, clearCart]);
+
+    if (confirming) {
+        return (
+            <div className="p-8 text-center" role="status">
+                <p>{fulfillment.isError ? "Could not check your order." : "Waiting for order confirmation."}</p>
+                <p>Your purchases will appear in your library once payment is confirmed.</p>
+                <button className="underline" onClick={() => router.replace("/library")}>
+                    Open library
+                </button>
+            </div>
+        );
+    }
 
     if (isLoading) {
         return (

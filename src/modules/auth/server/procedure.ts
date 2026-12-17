@@ -12,7 +12,7 @@ export const authRouter = createTRPCRouter({
 
         const session = await ctx.db.auth({ headers });
 
-        return session;
+        return { user: session.user ? { id: session.user.id } : null };
     }),
     register: baseProcedure
         .input(registerSchema)
@@ -119,6 +119,6 @@ export const authRouter = createTRPCRouter({
                 value: data.token,
             });
 
-            return data;
+            return { success: true };
         }),
 });

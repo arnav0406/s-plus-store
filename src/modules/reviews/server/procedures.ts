@@ -3,6 +3,18 @@ import { TRPCError } from "@trpc/server";
 
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 
+import type { Payload } from "payload";
+
+async function requirePurchase(db: Payload, user: string, product: string) {
+    const { totalDocs } = await db.count({
+        collection: "orders",
+        where: { user: { equals: user }, product: { equals: product } },
+    });
+    if (!totalDocs) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Purchase required to review this product" });
+    }
+}
+
 export const reviewsRouter = createTRPCRouter({
     getOne: protectedProcedure
         .input(
@@ -25,6 +37,7 @@ export const reviewsRouter = createTRPCRouter({
 
             const reviewsData = await ctx.db.find({
                 collection: "reviews",
+                depth: 0,
                 limit: 1,
                 where: {
                     and: [
@@ -54,8 +67,8 @@ export const reviewsRouter = createTRPCRouter({
         .input(
             z.object({
                 productId: z.string(),
-                rating: z.number().min(1, { message: "Rating is required" }).max(5),
-                description: z.string().min(1, { message: "Description is required" }),
+                rating: z.number().int().min(1, { message: "Rating is required" }).max(5),
+                description: z.string().trim().max(5000).min(1, { message: "Description is required" }),
             })
         )
         .mutation(async ({ input, ctx }) => {
@@ -71,8 +84,10 @@ export const reviewsRouter = createTRPCRouter({
                 });
             }
 
+            await requirePurchase(ctx.db, ctx.session.user.id, product.id);
             const existingReviewsData = await ctx.db.find({
                 collection: "reviews",
+                depth: 0,
                 where: {
                     and: [
                         {
@@ -94,6 +109,7 @@ export const reviewsRouter = createTRPCRouter({
 
             const review = await ctx.db.create({
                 collection: "reviews",
+                depth: 0,
                 data: {
                     user: ctx.session.user.id,
                     product: product.id,
@@ -108,14 +124,14 @@ export const reviewsRouter = createTRPCRouter({
         .input(
             z.object({
                 reviewId: z.string(),
-                rating: z.number().min(1, { message: "Rating is required" }).max(5),
-                description: z.string().min(1, { message: "Description is required" }),
+                rating: z.number().int().min(1, { message: "Rating is required" }).max(5),
+                description: z.string().trim().max(5000).min(1, { message: "Description is required" }),
             })
         )
         .mutation(async ({ input, ctx }) => {
             const existingReview = await ctx.db.findByID({
-                depth: 0, // exitingReview.user will be the user ID
                 collection: "reviews",
+                depth: 0,
                 id: input.reviewId,
             });
 
@@ -133,8 +149,11 @@ export const reviewsRouter = createTRPCRouter({
                 });
             }
 
+            await requirePurchase(ctx.db, ctx.session.user.id, typeof existingReview.product === "string"
+                ? existingReview.product : existingReview.product.id);
             const updatedReview = await ctx.db.update({
                 collection: "reviews",
+                depth: 0,
                 id: input.reviewId,
                 data: {
                     rating: input.rating,

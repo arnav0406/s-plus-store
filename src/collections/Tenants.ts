@@ -5,6 +5,12 @@ import { isSuperAdmin } from '@/lib/access';
 export const Tenants: CollectionConfig = {
     slug: 'tenants',
     access: {
+        update: ({ req }) => {
+            if (isSuperAdmin(req.user)) return true;
+            const ids = req.user?.tenants?.map(({ tenant }) =>
+                typeof tenant === "string" ? tenant : tenant.id);
+            return ids?.length ? { id: { in: ids } } : false;
+        },
         create: ({ req }) => isSuperAdmin(req.user),
         delete: ({ req }) => isSuperAdmin(req.user),
     },

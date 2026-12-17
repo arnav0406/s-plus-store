@@ -160,7 +160,7 @@ Open <http://localhost:3000>. The admin panel is at `/admin`.
 For webhooks in development, Stripe can't reach `localhost`, so tunnel them:
 
 ```bash
-stripe listen --forward-to localhost:3000/api/stripe/webhooks
+stripe listen --forward-connect-to localhost:3000/api/stripe/webhooks
 ```
 
 Copy the `whsec_…` it prints into `STRIPE_WEBHOOK_SECRET`. In production this value comes from the webhook endpoint you register in the Stripe dashboard instead — they are different secrets.
@@ -178,7 +178,17 @@ Copy the `whsec_…` it prints into `STRIPE_WEBHOOK_SECRET`. In production this 
 | `NEXT_PUBLIC_ROOT_DOMAIN` | Root domain for subdomain routing and the auth cookie |
 | `NEXT_PUBLIC_ENABLE_SUBDOMAIN_ROUTING` | `"true"` for `<slug>.domain.com`, otherwise `/tenants/<slug>` |
 
+### Checkout verification
+
+Run `bun test tests/store.test.js` for local checks with signed Stripe fixtures and an in-memory order store. These tests do not contact Stripe or MongoDB.
+
+Before deploying, check existing orders for duplicate (stripeCheckoutSessionId, product) pairs and reviews for duplicate (user, product) pairs. Resolve conflicts after reviewing the records. Confirm MongoDB created both unique indexes before accepting payments. Each cart contains one copy of each product.
+
+Subscribe the Connect endpoint to `checkout.session.completed`, `checkout.session.async_payment_succeeded` and `account.updated`. In test mode, purchase two items from one store, resend the successful event and confirm exactly two orders and two library items. Verify another buyer cannot open either item.
+
 ### Seeding demo data
+
+Set `SEED_ADMIN_PASSWORD` locally to a unique password of at least 16 characters before running the seed. Change any previously seeded administrator password separately. Never commit either password.
 
 ```bash
 bun run db:seed                       # categories, admin tenant, admin user
