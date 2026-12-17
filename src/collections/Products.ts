@@ -1,18 +1,36 @@
 import { isSuperAdmin } from "@/lib/access";
-import { Tenant } from "@/payload-types";
+import { APIError } from "payload";
 import type { CollectionConfig } from "payload";
 
 export const Products: CollectionConfig = {
     slug: "products",
     access: {
-        create: ({ req }) => {
+        read: ({ req }) => {
             if (isSuperAdmin(req.user)) return true;
-
-            const tenant = req.user?.tenants?.[0]?.tenant as Tenant;
-
-            return Boolean(tenant?.stripeDetailsSubmitted);
+            const ids = req.user?.tenants?.map(({ tenant }) =>
+                typeof tenant === "string" ? tenant : tenant.id);
+            return ids?.length ? { tenant: { in: ids } } : false;
         },
+        create: ({ req }) => isSuperAdmin(req.user) || Boolean(req.user?.tenants?.length),
         delete: ({ req }) => isSuperAdmin(req.user),
+    },
+    hooks: {
+        beforeChange: [async ({ req, data, originalDoc, operation }) => {
+            // Trusted local seed scripts run without a request user.
+            if (!req.user || isSuperAdmin(req.user)) return data;
+            const tenant = data.tenant ?? originalDoc?.tenant;
+            const id = typeof tenant === "string" ? tenant : tenant?.id;
+            const belongs = req.user.tenants?.some(({ tenant }) =>
+                (typeof tenant === "string" ? tenant : tenant.id) === id);
+            if (!id || !belongs) throw new APIError("Invalid store", 403);
+            if (operation === "create") {
+                const store = await req.payload.findByID({
+                    collection: "tenants", id, depth: 0, req,
+                });
+                if (!store.stripeDetailsSubmitted) throw new APIError("Verify your store first", 403);
+            }
+            return data;
+        }],
     },
     admin: {
         useAsTitle: "name",
@@ -30,6 +48,7 @@ export const Products: CollectionConfig = {
         },
         {
             name: "price",
+            min: 0.01,
             type: "number",
             required: true,
             admin: {

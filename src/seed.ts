@@ -140,6 +140,10 @@ const categories = [
 ]
 
 const seed = async () => {
+  const password = process.env.SEED_ADMIN_PASSWORD;
+  if (!password || password.length < 16) {
+    throw new Error("Set SEED_ADMIN_PASSWORD to at least 16 characters before seeding");
+  }
   const payload = await getPayload({ config });
 
   const adminAccount = await stripe.v2.core.accounts.create({
@@ -168,7 +172,7 @@ const seed = async () => {
     collection: "users",
     data: {
       email: "admin@demo.com",
-      password: "demo",
+      password,
       roles: ["super-admin"],
       username: "admin",
       tenants: [

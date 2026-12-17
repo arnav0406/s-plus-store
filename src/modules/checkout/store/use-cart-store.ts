@@ -1,4 +1,3 @@
-import { get } from "http";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -23,10 +22,10 @@ export const useCartStore = create<CartState>()(
                     tenantCarts: {
                         ...state.tenantCarts,
                         [tenantSlug]: {
-                            productIds: [
+                            productIds: Array.from(new Set([
                                 ...(state.tenantCarts[tenantSlug]?.productIds || []),
                                 productId,
-                            ]
+                            ]))
                         }
                     }
                 })),

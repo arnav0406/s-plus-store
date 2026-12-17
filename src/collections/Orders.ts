@@ -4,6 +4,8 @@ import { isSuperAdmin } from "@/lib/access";
 
 export const Orders: CollectionConfig = {
     slug: "orders",
+    // A cart contains each digital product once, even on concurrent retries.
+    indexes: [{ fields: ["stripeCheckoutSessionId", "product"], unique: true }],
     access: {
         read: ({ req }) => isSuperAdmin(req.user),
         create: ({ req }) => isSuperAdmin(req.user),

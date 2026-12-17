@@ -3,6 +3,7 @@ import type { CollectionConfig } from "payload";
 
 export const Reviews: CollectionConfig = {
     slug: "reviews",
+    indexes: [{ fields: ["user", "product"], unique: true }],
     access: {
         read: ({ req }) => isSuperAdmin(req.user),
         create: ({ req }) => isSuperAdmin(req.user),
